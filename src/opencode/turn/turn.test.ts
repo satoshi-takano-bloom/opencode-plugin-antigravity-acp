@@ -308,7 +308,7 @@ describe('createTurnTranslator', () => {
   });
 
   it('does not stream agy’s calls to the bridge, which OpenCode shows as the tool it runs', () => {
-    const offered = new Set(['skill', 'question']);
+    const offered = new Set(['skill', 'question', 'subagent']);
     const translator = createTurnTranslator((name) => isBridgedToolName(name, offered));
 
     const hidden = [
@@ -324,6 +324,15 @@ describe('createTurnTranslator', () => {
       ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-1', status: 'completed' }),
       ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-2', name: 'mcp_opencode_question' }),
       ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-2', status: 'failed' }),
+      ...translator.update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'mcp-3',
+        title: 'mcp_opencode_8becbc18_subagent',
+        name: 'mcp_opencode_8becbc18_subagent',
+        kind: 'other',
+        status: 'pending',
+      }),
+      ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-3', status: 'completed' }),
     ];
 
     expect(hidden).toEqual([]);
