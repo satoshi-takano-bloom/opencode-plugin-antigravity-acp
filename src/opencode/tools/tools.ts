@@ -12,6 +12,7 @@ import type {
   ToolResultContent,
   ToolResultOutput,
 } from './tools.types.ts';
+import type { ToolHooks } from '@opencode/plugin/promise/tool';
 
 /**
  * What a denied call tells `agy` when OpenCode gives no reason.
@@ -301,6 +302,43 @@ function isErrorEnvelope(text: string): boolean {
   }
 
   return typeof fieldOf(fieldOf(value, 'error'), 'message') === 'string';
+}
+
+/**
+ * Converts an execute.after result before compaction can hide the corresponding tool message.
+ *
+ * @param event The completed or failed OpenCode call.
+ *
+ * @returns The result for the parked MCP request.
+ */
+export function toHookToolResult(event: ToolHooks['execute.after']): CallToolResult {
+  if (event.status === 'error') {
+    return toCallToolResult({ type: 'error-text', value: event.error.message });
+  }
+
+  const { content, output } = event.result;
+
+  if (typeof content === 'string') {
+    return toCallToolResult({ type: 'text', value: content });
+  }
+
+  if (content && content.length > 0) {
+    if (content.length === 1 && content[0]?.type === 'text') {
+      return toCallToolResult({ type: 'text', value: content[0].text });
+    }
+
+    return {
+      content: content.map((item) => ({
+        type: 'text',
+        text: item.type === 'text' ? item.text : item.name ? `[file ${item.name}]` : item.uri,
+      })),
+    };
+  }
+
+  // JSON.stringify(undefined) returns undefined even though its TypeScript return type is string.
+  const text: unknown = typeof output === 'string' ? output : JSON.stringify(output);
+
+  return toCallToolResult({ type: 'text', value: typeof text === 'string' ? text : String(output) });
 }
 
 function fieldOf(value: unknown, key: string): unknown {

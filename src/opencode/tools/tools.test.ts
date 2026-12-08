@@ -6,6 +6,7 @@ import {
   firstSentence,
   isBridgedToolName,
   toCallToolResult,
+  toHookToolResult,
   toolMatcher,
   toolResultsOf,
   toRegistryTool,
@@ -16,6 +17,46 @@ import { AGY_OWN_TOOLS, CATALOG_LIMIT, TOOLS_PROMPT, TOOLS_RULES } from './tools
 import type { BridgeTool } from '../../mcp/bridge/bridge.types.ts';
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
 import type { OfferedTool, RegistryTool, ToolResultOutput } from './tools.types.ts';
+import type { ToolHooks } from '@opencode/plugin/promise/tool';
+
+describe('toHookToolResult', () => {
+  const envelope = '{"error":{"message":"failed"}}';
+
+  it.each([
+    [{ content: envelope }, [{ type: 'text', text: envelope }], true],
+    [{ content: [{ type: 'text', text: envelope }] }, [{ type: 'text', text: envelope }], true],
+    [{ content: [{ type: 'text', text: 'ok' }] }, [{ type: 'text', text: 'ok' }], false],
+    [{ content: [{ type: 'file', uri: 'file:///a' }] }, [{ type: 'text', text: 'file:///a' }], false],
+    [{ output: envelope, content: [] }, [{ type: 'text', text: envelope }], true],
+    [{ output: { a: 2 } }, [{ type: 'text', text: '{"a":2}' }], false],
+    [{}, [{ type: 'text', text: 'undefined' }], false],
+    [
+      {
+        content: [
+          { type: 'text', text: 'ok' },
+          { type: 'file', uri: 'file:///a', name: 'a' },
+          { type: 'file', uri: 'file:///b' },
+        ],
+      },
+      [
+        { type: 'text', text: 'ok' },
+        { type: 'text', text: '[file a]' },
+        { type: 'text', text: 'file:///b' },
+      ],
+      false,
+    ],
+  ] as const)('maps completed result %j', (result, content, isError) => {
+    const event = { status: 'completed', result } as ToolHooks['execute.after'];
+
+    expect(toHookToolResult(event)).toEqual({ content, ...(isError ? { isError } : {}) });
+  });
+
+  it('returns MCP errors for failed executions', () => {
+    const event = { status: 'error', error: { message: 'failed' } } as ToolHooks['execute.after'];
+
+    expect(toHookToolResult(event)).toEqual({ content: [{ type: 'text', text: 'failed' }], isError: true });
+  });
+});
 
 function tool(name: string, description?: string): OfferedTool {
   return {

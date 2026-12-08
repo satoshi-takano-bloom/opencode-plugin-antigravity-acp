@@ -55,8 +55,7 @@ export type TurnTranslator = {
    * Ends the current model call while the turn waits for OpenCode to run bridged tools: closes the open block and
    * adds a `finish` with `tool-calls`. The turn goes on in the next model call; `finish` still ends it.
    *
-   * @returns The closing parts, the last one being `finish`. Its input is the context used so far (0 before any
-   * `usage_update`).
+   * @returns The closing parts, the last one being `finish` with zero input. Only the final step reports usage.
    *
    * @example
    * ```ts

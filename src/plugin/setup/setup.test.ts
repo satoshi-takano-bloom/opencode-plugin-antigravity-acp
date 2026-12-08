@@ -11,9 +11,11 @@ import { TOOLS_PROMPT } from '../../opencode/tools/tools.types.ts';
 import { createSetup } from './setup.ts';
 
 import type { CallOptions, LanguageModel, StreamPart } from '../../opencode/ai-sdk/ai-sdk.types.ts';
+import type { RegisteredHooks, SetupEvent } from './setup.types.ts';
 import type { Plugin } from '@opencode/plugin';
 import type { AISDKHooks } from '@opencode/plugin/promise/aisdk';
 import type { SessionHooks } from '@opencode/plugin/promise/session';
+import type { ToolHooks } from '@opencode/plugin/promise/tool';
 
 const FAKE_AGY = fileURLToPath(new URL('../../../tests/fixtures/fake-agy.ts', import.meta.url));
 const SDK_URL = import.meta.resolve('@agentclientprotocol/sdk');
@@ -74,38 +76,6 @@ afterAll(() => {
   rmSync(BIN_DIR, { recursive: true, force: true });
 });
 
-type CompactionEvent =
-  | { type: 'session.execution.interrupted'; data: { sessionID: string; reason: 'user' } }
-  | { type: 'session.deleted'; data: { sessionID: string } }
-  | { type: 'session.compaction.started'; data: { sessionID: string; reason: 'manual' | 'auto' } }
-  | { type: 'session.compaction.ended'; data: { sessionID: string } }
-  | { type: 'session.compaction.failed'; data: { sessionID: string } };
-
-type Harness = {
-  context: Plugin.Context;
-  storage: Map<string, unknown>;
-  reloads: number;
-  addedProviders: unknown[];
-  aisdkHooks: {
-    sdk?: ((input: AISDKHooks['sdk']) => void) | undefined;
-    language?: ((input: AISDKHooks['language']) => void) | undefined;
-  };
-  sessionHooks: {
-    'model.request'?: ((event: SessionHooks['model.request']) => Promise<void> | void) | undefined;
-    'title'?: ((event: SessionHooks['title']) => Promise<void> | void) | undefined;
-    'compaction'?: ((event: SessionHooks['compaction']) => Promise<void> | void) | undefined;
-    'retry'?: ((event: SessionHooks['retry']) => void) | undefined;
-  };
-  emitEvent: (event: CompactionEvent) => void;
-  failEvents: (error: Error) => void;
-  setPermissionResult: (allow: boolean) => void;
-  setSessionParent: (parentID: string | undefined) => void;
-  setSessionTitle: (title: string | undefined) => void;
-  setFailSessionUpdate: (fail: boolean) => void;
-  updatedTitles: Array<{ sessionID: string; title: string | undefined }>;
-  setSessionMessages: (messages: Array<{ type: string; text?: string }> | Error) => void;
-};
-
 const cleanups: Array<() => Promise<void>> = [];
 
 /**
@@ -139,11 +109,14 @@ function createHarness(
     failReload?: boolean;
     registered?: unknown[];
   } = {},
-): Harness {
+) {
   const storage = new Map<string, unknown>(Object.entries(overrides.initialStorage ?? {}));
   const addedProviders: unknown[] = [];
-  const aisdkHooks: Harness['aisdkHooks'] = {};
-  const sessionHooks: Harness['sessionHooks'] = {};
+  const aisdkHooks: RegisteredHooks<AISDKHooks> = {};
+
+  const sessionHooks: RegisteredHooks<SessionHooks, 'model.request' | 'title' | 'compaction'> = {};
+
+  const toolHooks: RegisteredHooks<ToolHooks> = {};
 
   let allowPermission = true;
   let parentID: string | undefined;
@@ -154,9 +127,10 @@ function createHarness(
 
   const updatedTitles: Array<{ sessionID: string; title: string | undefined }> = [];
 
-  const eventQueue: CompactionEvent[] = [];
+  const eventQueue: SetupEvent[] = [];
 
-  let nextEvent: ((result: IteratorResult<CompactionEvent>) => void) | undefined;
+  let subscribed: ReadonlySet<string> = new Set();
+  let nextEvent: ((result: IteratorResult<SetupEvent>) => void) | undefined;
   let rejectEvent: ((error: Error) => void) | undefined;
 
   const context = {
@@ -202,22 +176,21 @@ function createHarness(
       },
     },
     tool: {
+      hook: (name: 'execute.after', callback: (event: ToolHooks['execute.after']) => void) => {
+        toolHooks[name] = callback;
+      },
       list: () => Promise.resolve(overrides.registered ?? []),
     },
     aisdk: {
-      hook: (name: 'sdk' | 'language', callback: unknown) => {
-        if (name === 'sdk') {
-          aisdkHooks.sdk = callback as Harness['aisdkHooks']['sdk'];
-        } else {
-          aisdkHooks.language = callback as Harness['aisdkHooks']['language'];
-        }
+      hook: <Name extends keyof AISDKHooks>(name: Name, callback: NonNullable<(typeof aisdkHooks)[Name]>) => {
+        aisdkHooks[name] = callback;
 
         return Promise.resolve();
       },
     },
     session: {
-      hook: (name: keyof Harness['sessionHooks'], callback: unknown) => {
-        sessionHooks[name] = callback as never;
+      hook: <Name extends keyof SessionHooks>(name: Name, callback: NonNullable<(typeof sessionHooks)[Name]>) => {
+        sessionHooks[name] = callback;
 
         return Promise.resolve();
       },
@@ -235,41 +208,45 @@ function createHarness(
       context: () => (sessionMessages instanceof Error ? Promise.reject(sessionMessages) : Promise.resolve(sessionMessages)),
     },
     event: {
-      subscribe: ({ signal }: { signal: AbortSignal }) => ({
-        [Symbol.asyncIterator]: () => ({
-          next: () => {
-            if (signal.aborted) {
-              return Promise.reject(new Error('aborted'));
-            }
+      subscribe: ({ signal, types }: { signal: AbortSignal; types: string[] }) => {
+        subscribed = new Set(types);
 
-            const queued = eventQueue.shift();
+        return {
+          [Symbol.asyncIterator]: () => ({
+            next: () => {
+              if (signal.aborted) {
+                return Promise.reject(new Error('aborted'));
+              }
 
-            if (queued) {
-              return Promise.resolve({ value: queued, done: false });
-            }
+              const queued = eventQueue.shift();
 
-            return new Promise<IteratorResult<CompactionEvent>>((resolve, reject) => {
-              const onAbort = () => {
-                nextEvent = undefined;
-                rejectEvent = undefined;
-                reject(new Error('aborted'));
-              };
+              if (queued) {
+                return Promise.resolve({ value: queued, done: false });
+              }
 
-              signal.addEventListener('abort', onAbort, { once: true });
+              return new Promise<IteratorResult<SetupEvent>>((resolve, reject) => {
+                const onAbort = () => {
+                  nextEvent = undefined;
+                  rejectEvent = undefined;
+                  reject(new Error('aborted'));
+                };
 
-              nextEvent = (result) => {
-                signal.removeEventListener('abort', onAbort);
-                resolve(result);
-              };
+                signal.addEventListener('abort', onAbort, { once: true });
 
-              rejectEvent = (error) => {
-                signal.removeEventListener('abort', onAbort);
-                reject(error);
-              };
-            });
-          },
-        }),
-      }),
+                nextEvent = (result) => {
+                  signal.removeEventListener('abort', onAbort);
+                  resolve(result);
+                };
+
+                rejectEvent = (error) => {
+                  signal.removeEventListener('abort', onAbort);
+                  reject(error);
+                };
+              });
+            },
+          }),
+        };
+      },
     },
   } as unknown as Plugin.Context;
 
@@ -282,7 +259,12 @@ function createHarness(
     addedProviders,
     aisdkHooks,
     sessionHooks,
-    emitEvent: (event) => {
+    toolHooks,
+    emitEvent: (event: SetupEvent) => {
+      if (!subscribed.has(event.type)) {
+        return;
+      }
+
       if (nextEvent) {
         const resolve = nextEvent;
 
@@ -293,27 +275,27 @@ function createHarness(
         eventQueue.push(event);
       }
     },
-    failEvents: (error) => {
+    failEvents: (error: Error) => {
       const reject = rejectEvent;
 
       nextEvent = undefined;
       rejectEvent = undefined;
       reject?.(error);
     },
-    setPermissionResult: (allow) => {
+    setPermissionResult: (allow: boolean) => {
       allowPermission = allow;
     },
-    setSessionParent: (next) => {
+    setSessionParent: (next: typeof parentID) => {
       parentID = next;
     },
-    setSessionTitle: (next) => {
+    setSessionTitle: (next: typeof sessionTitle) => {
       sessionTitle = next;
     },
-    setFailSessionUpdate: (fail) => {
+    setFailSessionUpdate: (fail: boolean) => {
       failSessionUpdate = fail;
     },
     updatedTitles,
-    setSessionMessages: (messages) => {
+    setSessionMessages: (messages: typeof sessionMessages) => {
       sessionMessages = messages;
     },
   };
@@ -342,13 +324,226 @@ function textOf(parts: readonly StreamPart[]): string {
   return parts.map((part) => (part.type === 'text-delta' ? part.delta : '')).join('');
 }
 
-function languageModelOf(harness: Harness): LanguageModel | undefined {
+function languageModelOf(harness: ReturnType<typeof createHarness>): LanguageModel | undefined {
   const input = { model: { id: 'gemini-4-neon' } } as AISDKHooks['language'];
 
   harness.aisdkHooks.language?.(input);
 
   return input.language;
 }
+
+async function streamText(harness: ReturnType<typeof createHarness>, sessionID: string, text: string): Promise<string> {
+  const model = languageModelOf(harness);
+
+  if (!model) {
+    throw new Error('missing language model');
+  }
+
+  const turn = await model.doStream({
+    headers: { [SESSION_HEADER]: sessionID },
+    prompt: [{ role: 'user', content: [{ type: 'text', text }] }],
+  });
+
+  return textOf(await collect(turn.stream));
+}
+
+const checkpoint = '<conversation-checkpoint><recent-context>old private text</recent-context></conversation-checkpoint>';
+
+describe('setup after auto compaction', () => {
+  it.each(['synchronous', 'precomputed'])('recovers only delivered input for a %s checkpoint', async (mode) => {
+    const harness = createHarness({ options: { tools: false } });
+    const sessionID = 'ses_recovery';
+    const inboxID = 'message';
+
+    cleanups.push(await setup(harness.context));
+    expect(harness.toolHooks['execute.after']).toBeUndefined();
+    harness.sessionHooks.prompt?.({ sessionID, messageID: inboxID, delivery: 'steer' } as SessionHooks['prompt']);
+
+    if (mode === 'synchronous') {
+      harness.emitEvent({ type: 'session.compaction.started', data: { sessionID, reason: 'auto' } });
+      await harness.sessionHooks.compaction?.({ sessionID } as SessionHooks['compaction']);
+    }
+
+    const response = streamText(harness, sessionID, checkpoint);
+
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    harness.emitEvent({
+      type: 'session.inbox.enqueued',
+      data: {
+        sessionID,
+        inboxID,
+        item: {
+          type: 'user',
+          delivery: 'steer',
+          payload: {
+            text: 'inspect these',
+            skills: [{ id: 'guide', name: 'guide', text: 'skill instructions' }],
+            files: [
+              { mime: 'image/png', source: { type: 'inline' }, data: Buffer.from([1, 2]).toString('base64') },
+              {
+                name: 'a.pdf',
+                mime: 'application/pdf',
+                source: { type: 'inline' },
+                data: Buffer.from('%PDF').toString('base64'),
+              },
+              { name: 'a.txt', mime: 'text/plain', source: { type: 'inline' }, data: Buffer.from('note').toString('base64') },
+            ],
+          },
+        },
+      },
+    });
+    harness.emitEvent({ type: 'session.inbox.delivered', data: { sessionID, inboxID } });
+
+    const answer = await response;
+
+    expect(answer).toContain('echo: skill instructions inspect these [image] [resource_link] [resource]');
+    expect(answer).not.toContain('old private text');
+    await expect(streamText(harness, sessionID, checkpoint)).rejects.toThrow('this request has none');
+  });
+
+  it('ignores late events for direct input and retains only queued items across execution end', async () => {
+    const harness = createHarness();
+    const sessionID = 'ses_direct';
+
+    cleanups.push(await setup(harness.context));
+    harness.sessionHooks.prompt?.({ sessionID, messageID: 'direct', delivery: 'steer' } as SessionHooks['prompt']);
+    harness.emitEvent({
+      type: 'session.inbox.enqueued',
+      data: {
+        sessionID,
+        inboxID: 'later',
+        item: {
+          type: 'synthetic',
+          delivery: 'queue',
+          payload: { text: 'next queued' },
+        },
+      },
+    });
+    expect(await streamText(harness, sessionID, 'direct')).toContain('echo: direct');
+
+    harness.emitEvent({
+      type: 'session.inbox.enqueued',
+      data: {
+        sessionID,
+        inboxID: 'direct',
+        item: {
+          type: 'user',
+          delivery: 'steer',
+          payload: { text: 'direct' },
+        },
+      },
+    });
+    harness.emitEvent({ type: 'session.inbox.delivered', data: { sessionID, inboxID: 'direct' } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await expect(streamText(harness, sessionID, checkpoint)).rejects.toThrow('this request has none');
+
+    harness.emitEvent({ type: 'session.execution.succeeded', data: { sessionID } });
+    harness.emitEvent({ type: 'session.inbox.delivered', data: { sessionID, inboxID: 'later' } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(await streamText(harness, sessionID, checkpoint)).toContain('echo: next queued');
+  });
+
+  it('recovers a queued prompt whose enqueue follows a steer turn and whose delivery follows the checkpoint', async () => {
+    const harness = createHarness();
+    const sessionID = 'ses_queue';
+    const inboxID = 'later';
+
+    cleanups.push(await setup(harness.context));
+    harness.sessionHooks.prompt?.({ sessionID, messageID: inboxID, delivery: 'queue' } as SessionHooks['prompt']);
+    harness.sessionHooks.prompt?.({ sessionID, messageID: 'now', delivery: 'steer' } as SessionHooks['prompt']);
+    expect(await streamText(harness, sessionID, 'steer input')).toContain('echo: steer input');
+
+    harness.emitEvent({
+      type: 'session.inbox.enqueued',
+      data: { sessionID, inboxID, item: { type: 'user', delivery: 'queue', payload: { text: 'queued input' } } },
+    });
+    harness.emitEvent({ type: 'session.execution.succeeded', data: { sessionID } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const promoted = streamText(harness, sessionID, checkpoint);
+
+    setImmediate(() => harness.emitEvent({ type: 'session.inbox.delivered', data: { sessionID, inboxID } }));
+    await expect(promoted).resolves.toContain('echo: queued input');
+    await expect(streamText(harness, sessionID, checkpoint)).rejects.toThrow('this request has none');
+  });
+
+  it('does not forward other sessions, cancelled inputs, deleted queues or background commands', async () => {
+    const harness = createHarness();
+    const sessionID = 'ses_deleted';
+
+    cleanups.push(await setup(harness.context));
+    harness.emitEvent({ type: 'session.synthetic', data: { sessionID: 'other-provider', text: 'private' } });
+    harness.emitEvent({
+      type: 'session.inbox.enqueued',
+      data: {
+        sessionID,
+        inboxID: 'control',
+        item: {
+          type: 'compaction',
+          delivery: 'queue',
+          payload: {},
+        },
+      },
+    });
+    harness.emitEvent({ type: 'session.inbox.cancelled', data: { sessionID, inboxID: 'control' } });
+    harness.emitEvent({
+      type: 'session.inbox.enqueued',
+      data: {
+        sessionID,
+        inboxID: 'obsolete',
+        item: {
+          type: 'user',
+          delivery: 'queue',
+          payload: { text: 'deleted' },
+        },
+      },
+    });
+    harness.emitEvent({ type: 'session.deleted', data: { sessionID } });
+    harness.emitEvent({ type: 'session.inbox.delivered', data: { sessionID, inboxID: 'obsolete' } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await expect(streamText(harness, sessionID, checkpoint)).rejects.toThrow('this request has none');
+    expect(harness.storage.get('sessions')).toBeUndefined();
+
+    harness.emitEvent({ type: 'session.skill.activated', data: { sessionID, id: 'job', name: 'job', text: '/schedule job' } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await expect(streamText(harness, sessionID, checkpoint)).rejects.toThrow('runs outside your turn');
+  });
+
+  it('resumes a parked ACP turn with its own hook result instead of starting another prompt', async () => {
+    const harness = createHarness();
+    const sessionID = 'ses_parked';
+
+    cleanups.push(await setup(harness.context));
+    const model = languageModelOf(harness);
+    const parked = await model?.doStream({
+      headers: { [SESSION_HEADER]: sessionID },
+      tools: [SKILL_TOOL],
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'use-opencode:skill' }] }],
+    });
+    const call = (parked ? await collect(parked.stream) : []).find((part) => part.type === 'tool-call');
+
+    expect(call?.toolCallId).toMatch(/^opencode-/);
+    harness.toolHooks['execute.after']?.({
+      sessionID,
+      id: 'foreign',
+      status: 'completed',
+      result: { content: 'private' },
+    } as ToolHooks['execute.after']);
+    await expect(streamText(harness, sessionID, checkpoint)).rejects.toThrow('this request has none');
+
+    harness.emitEvent({ type: 'session.synthetic', data: { sessionID, text: 'next input' } });
+    harness.toolHooks['execute.after']?.({
+      sessionID,
+      id: call?.toolCallId,
+      status: 'completed',
+      result: { content: 'skill loaded' },
+    } as ToolHooks['execute.after']);
+
+    expect(await streamText(harness, sessionID, checkpoint)).toContain('tool result: skill loaded');
+    expect(await streamText(harness, sessionID, checkpoint)).toContain('echo: next input');
+    await expect(streamText(harness, sessionID, checkpoint)).rejects.toThrow('this request has none');
+  });
+});
 
 describe('setup', () => {
   it('discovers models on first start, wires all hooks, runs turns with permissions and compacts', async () => {
@@ -508,7 +703,7 @@ describe('setup', () => {
     await harness.sessionHooks.compaction?.(manualCompact);
     expect(manualCompact.result?.summary).toContain('Conversation compacted.');
 
-    harness.emitEvent({ type: 'session.compaction.ended', data: { sessionID: 'ses_1' } });
+    harness.emitEvent({ type: 'session.compaction.ended', data: { sessionID: 'ses_1', reason: 'manual', text: '' } });
   });
 
   it("allows agy's calls to the session's bridged tools at once, and asks OpenCode for any other tool", async () => {

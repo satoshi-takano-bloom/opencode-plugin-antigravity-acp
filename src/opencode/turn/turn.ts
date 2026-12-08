@@ -151,7 +151,9 @@ export function createTurnTranslator(isBridged: (name: string | null | undefined
       return [...close(), { type: 'tool-call', toolCallId, toolName, input }];
     },
     park: () => {
-      const usage = usageOf(undefined, contextTokens ?? 0);
+      // Reporting occupancy on an intermediate tool step can trigger OpenCode compaction mid-turn.
+      // Only finish() reports the real usage.
+      const usage = usageOf(undefined, 0);
 
       return [...close(), { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage }];
     },

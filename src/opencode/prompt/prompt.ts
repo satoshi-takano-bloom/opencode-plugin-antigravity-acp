@@ -50,15 +50,9 @@ const COMMAND_PATTERN = /^\/([A-Za-z][\w-]*)(?=\s|$)/;
 export async function toAcpPrompt(prompt: readonly PromptMessage[], stageFile: StageFile): Promise<ContentBlock[]> {
   const blocks: ContentBlock[] = [];
 
-  let start = prompt.length;
-
-  while (start > 0 && prompt[start - 1]?.role !== 'assistant') {
-    start -= 1;
-  }
-
   let inCheckpoint = false;
 
-  for (const message of prompt.slice(start)) {
+  for (const message of newMessages(prompt)) {
     if (message.role !== 'user') {
       continue;
     }
@@ -100,7 +94,34 @@ export function backgroundCommand(blocks: readonly ContentBlock[]): string | und
   return name !== undefined && BACKGROUND_COMMANDS.has(name) ? name : undefined;
 }
 
-async function fileBlock(part: FilePart, stageFile: StageFile): Promise<ContentBlock> {
+function newMessages(prompt: readonly PromptMessage[]): readonly PromptMessage[] {
+  return prompt.slice(prompt.findLastIndex((message) => message.role === 'assistant') + 1);
+}
+
+/**
+ * Detects a checkpoint only among the new user messages, without reading its contents.
+ *
+ * @param prompt The prompt of this model call.
+ *
+ * @returns Whether OpenCode supplied a checkpoint after the last assistant message.
+ */
+export function hasCheckpoint(prompt: readonly PromptMessage[]): boolean {
+  return newMessages(prompt).some(
+    (message) =>
+      message.role === 'user' &&
+      message.content.some((part) => part.type === 'text' && part.text.trimStart().startsWith(CHECKPOINT.OPEN)),
+  );
+}
+
+/**
+ * Converts an attached file using the same representation for direct and recovered input.
+ *
+ * @param part The attachment, with its original data and media type.
+ * @param stageFile Writes binary files that agy must read from disk.
+ *
+ * @returns The ACP image, resource or link for the attachment.
+ */
+export async function fileBlock(part: FilePart, stageFile: StageFile): Promise<ContentBlock> {
   const { data, mediaType, filename } = part;
 
   if (data instanceof URL) {

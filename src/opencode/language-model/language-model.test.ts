@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { DEFAULT_AGY_ARGS } from '../../agy/process/process.ts';
 import { createAgyRuntime } from '../../agy/runtime/runtime.ts';
+import { createPendingStore } from '../pending/pending.ts';
 import { answerPermission } from '../permission/permission.ts';
 import { TOOLS_PROMPT, TOOLS_RULES } from '../tools/tools.types.ts';
 import { createTurnRunner } from '../turn-runner/turn-runner.ts';
@@ -309,6 +310,10 @@ describe('createLanguageModel', () => {
     await expect(model.doStream(call('hello', {}))).rejects.toThrow(SESSION_HEADER);
 
     await expect(
+      model.doStream(call('<conversation-checkpoint>not user input</conversation-checkpoint>', { [SESSION_HEADER]: 's' })),
+    ).rejects.toThrow('new user input');
+
+    await expect(
       model.doStream({
         prompt: [{ role: 'assistant', content: [{ type: 'text', text: 'done' }] }],
         headers: { [SESSION_HEADER]: 's' },
@@ -465,9 +470,11 @@ describe('the tools bridge', () => {
   }
 
   it('lets agy call an OpenCode tool: the model call parks on it and the next one continues the turn', async () => {
+    const pending = createPendingStore();
+
     const model = createLanguageModel(
       'gemini-4-neon',
-      modelContext(startRuntime({ bridge: true }), { tools: true, requestPermission: allowAll }),
+      modelContext(startRuntime({ bridge: true }), { tools: true, requestPermission: allowAll, pending }),
     );
 
     const first = withTools('use-opencode:skill {"name":"tdd"}', 'ses_bridge');
@@ -479,6 +486,9 @@ describe('the tools bridge', () => {
     expect(parked.filter((part) => part.type === 'tool-call')).toHaveLength(1);
     expect(parked.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' } });
 
+    pending.recordToolResult('ses_bridge', { toolCallId: String(toolCall?.toolCallId), result: { content: [] } });
+    pending.addDelivered('ses_bridge', { kind: 'text', text: 'next input' });
+
     const resumed = await collect(
       (await model.doStream(resumeWith(first, String(toolCall?.toolCallId), 'skill loaded', 'ses_bridge'))).stream,
     );
@@ -486,6 +496,11 @@ describe('the tools bridge', () => {
     expect(text(resumed)).toBe('tool result: skill loaded');
     expect(resumed.some((part) => part.type === 'tool-call')).toBe(false);
     expect(resumed.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
+
+    const checkpoint = call('<conversation-checkpoint>summary</conversation-checkpoint>', { [SESSION_HEADER]: 'ses_bridge' });
+
+    expect(text(await collect((await model.doStream(checkpoint)).stream))).toContain('echo: next input');
+    await expect(model.doStream(checkpoint)).rejects.toThrow('new user input');
   });
 
   it('parks twice in one turn when agy makes two calls one after the other', async () => {

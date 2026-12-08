@@ -25,6 +25,11 @@ export const AGY_OWN_TOOLS: ReadonlySet<string> = new Set([
 export const BRIDGED_TOOL_PREFIX = 'mcp_opencode_';
 
 /**
+ * Prefix of call IDs issued by this plugin for tools OpenCode executes.
+ */
+export const BRIDGED_CALL_PREFIX: string = 'opencode-';
+
+/**
  * One tool OpenCode offers in a request, as `doStream` gets it.
  */
 export type OfferedTool = NonNullable<CallOptions['tools']>[number];

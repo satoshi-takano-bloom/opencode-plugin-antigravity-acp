@@ -1,6 +1,6 @@
 import { allowsModel } from '../models/models.ts';
 import { MODEL_OPTION_ID, PROVIDER_ID, THOUGHT_LEVEL_OPTION_ID } from '../models/models.types.ts';
-import { backgroundCommand, toAcpPrompt } from '../prompt/prompt.ts';
+import { backgroundCommand, hasCheckpoint, toAcpPrompt } from '../prompt/prompt.ts';
 import { bridgeableTools, toolResultsOf } from '../tools/tools.ts';
 
 import { SESSION_HEADER, VARIANT_HEADER } from './language-model.types.ts';
@@ -35,17 +35,32 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
       throw new Error(`Antigravity needs the OpenCode session; the ${SESSION_HEADER} header is missing`);
     }
 
-    const prompt = await toAcpPrompt(options.prompt, context.stageFile);
+    let prompt = await toAcpPrompt(options.prompt, context.stageFile);
 
-    if (prompt.length === 0) {
-      // No new user input: the model call that brings back the results of the tools a parked turn asked for.
+    if (prompt.length > 0) {
+      context.pending?.markPromptConsumed(sessionID);
+    } else {
       const results = context.tools ? toolResultsOf(options.prompt) : [];
 
-      if (results.length === 0) {
-        throw new Error('Antigravity runs a turn only for new user input; this request has none');
+      if (results.length > 0) {
+        context.pending?.markToolResultsConsumed(sessionID);
+
+        return { stream: context.runtime.turns.resume(sessionID, results, options.abortSignal) };
       }
 
-      return { stream: context.runtime.turns.resume(sessionID, results, options.abortSignal) };
+      if (hasCheckpoint(options.prompt)) {
+        const staged = context.tools ? context.pending?.consumeToolResults(sessionID) : undefined;
+
+        if (staged && staged.length > 0) {
+          return { stream: context.runtime.turns.resume(sessionID, staged, options.abortSignal) };
+        }
+
+        prompt = (await context.pending?.consumePrompt(sessionID, context.stageFile, options.abortSignal)) ?? [];
+      }
+
+      if (prompt.length === 0) {
+        throw new Error('Antigravity runs a turn only for new user input; this request has none');
+      }
     }
 
     const command = backgroundCommand(prompt);
