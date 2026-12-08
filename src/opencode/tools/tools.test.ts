@@ -4,6 +4,7 @@ import {
   bridgeableTools,
   codemodeCatalog,
   firstSentence,
+  isBridgedCall,
   isBridgedToolName,
   toCallToolResult,
   toHookToolResult,
@@ -617,5 +618,47 @@ describe('toCallToolResult', () => {
         { type: 'text', text: '[file-id]' },
       ],
     });
+  });
+});
+
+/**
+ * agy 1.5.26's generic call to an MCP server's tool.
+ */
+function generic(ServerName: unknown, ToolName: unknown) {
+  return { name: 'call_mcp_tool', rawInput: { ServerName, ToolName, Arguments: { task: 'check' } } };
+}
+
+describe('isBridgedCall', () => {
+  const offered = new Set(['skill', 'execute', 'subagent']);
+
+  it('matches a call named like a bridged tool', () => {
+    expect(isBridgedCall({ name: 'mcp_opencode_skill' }, offered)).toBe(true);
+    expect(isBridgedCall({ name: 'mcp_opencode_8becbc18_subagent', rawInput: {} }, offered)).toBe(true);
+    expect(isBridgedCall({ name: 'mcp_opencode_db_query' }, offered)).toBe(false);
+    expect(isBridgedCall({}, offered)).toBe(false);
+    expect(isBridgedCall({ name: null }, offered)).toBe(false);
+  });
+
+  it('matches agy’s generic call_mcp_tool for the opencode server and a tool bridged for the session', () => {
+    expect(isBridgedCall(generic('opencode', 'subagent'), offered)).toBe(true);
+    expect(isBridgedCall(generic('opencode_794f80cc', 'subagent'), offered)).toBe(true);
+
+    // Another server, a tool the session does not offer, or a malformed input is agy's own call.
+    expect(isBridgedCall(generic('opencode_db', 'subagent'), offered)).toBe(false);
+    expect(isBridgedCall(generic('opencode_794F80CC', 'subagent'), offered)).toBe(false);
+    expect(isBridgedCall(generic('opencode_794f80cc0', 'subagent'), offered)).toBe(false);
+    expect(isBridgedCall(generic('github', 'subagent'), offered)).toBe(false);
+    expect(isBridgedCall(generic('opencode', 'unknown'), offered)).toBe(false);
+    expect(isBridgedCall(generic('opencode', 'subagent'), new Set())).toBe(false);
+    expect(isBridgedCall(generic(undefined, 'subagent'), offered)).toBe(false);
+    expect(isBridgedCall(generic('opencode', 7), offered)).toBe(false);
+    expect(isBridgedCall({ name: 'call_mcp_tool' }, offered)).toBe(false);
+    expect(isBridgedCall({ name: 'call_mcp_tool', rawInput: null }, offered)).toBe(false);
+    expect(isBridgedCall({ name: 'call_mcp_tool', rawInput: {} }, offered)).toBe(false);
+    expect(isBridgedCall({ name: 'call_mcp_tool', rawInput: { ServerName: 'opencode' } }, offered)).toBe(false);
+    expect(isBridgedCall({ name: 'call_mcp_tool', rawInput: 'opencode subagent' }, offered)).toBe(false);
+    expect(isBridgedCall({ name: 'run_command', rawInput: { ServerName: 'opencode', ToolName: 'subagent' } }, offered)).toBe(
+      false,
+    );
   });
 });

@@ -431,6 +431,33 @@ describe('createTurnRunner', () => {
     expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' } });
   });
 
+  it('parks a turn whose bridged call agy makes through its generic call_mcp_tool', async () => {
+    const turns = createTurnRunner({ settle: 5, offered: () => new Set(['subagent']) });
+
+    runners.push(turns);
+
+    const turn = fakeTurn();
+    const stream = await turns.start('ses_1', turn.run);
+
+    // agy 1.5.26: the call stays `in_progress` until the bridge answers, which needs the turn parked first.
+    turn.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'g1',
+      title: 'MCP Tool subagent',
+      name: 'call_mcp_tool',
+      kind: 'execute',
+      status: 'in_progress',
+      rawInput: { Arguments: { task: 'check' }, ServerName: 'opencode_794f80cc', ToolName: 'subagent' },
+    });
+
+    turns.call('ses_1', fakeCall('subagent', { task: 'check' }).call);
+
+    const parts = await readAll(stream);
+
+    expect(parts.flatMap((part) => (part.type === 'tool-call' ? [part.toolName] : []))).toEqual(['subagent']);
+    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' } });
+  });
+
   it('ignores the cancellation of a model call that already closed with unread parts', async () => {
     const turns = runner();
     const turn = fakeTurn();

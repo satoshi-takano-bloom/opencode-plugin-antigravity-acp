@@ -33,7 +33,12 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
    share one `agy acp` process and `agy` suffixes the `opencode` server name with an 8-digit lowercase hex hash),
    with `<tool>` bridged for that session, is allowed at once, and its `tool_call` updates are not streamed: OpenCode
    applies its own rules and shows the call when it runs the tool. Any other name (`mcp_opencode_db_query` from a
-   server `opencode_db`) goes through OpenCode's rules and is streamed.
+   server `opencode_db`) goes through OpenCode's rules and is streamed. `agy` 1.5.26 calls the bridge through its
+   generic `call_mcp_tool` instead: that call is the bridge's when its input names the server `opencode` (or
+   `opencode_<8hex>`) and a tool bridged for the session (`isBridgedCall` in `src/opencode/tools/`), and `agy`'s own
+   for any other server. Telling them apart matters beyond the display: a call taken for `agy`'s own keeps the turn
+   from parking (step 3) until it has its result, which the bridge gives only once the turn is parked, so `agy` cuts
+   it after 3 minutes and the turn ends `cancelled`.
 3. A `tools/call` **parks** the turn: the model call gets a plain `tool-call` and, after a 300 ms settle window
    (`PARK_SETTLE`, for calls made together) and once `agy`'s own tool calls of the step have their results,
    `finish` with `tool-calls`. The ACP prompt stays open.

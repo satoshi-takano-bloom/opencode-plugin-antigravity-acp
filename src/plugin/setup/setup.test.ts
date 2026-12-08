@@ -729,6 +729,9 @@ describe('setup', () => {
 
     expect(await ask('bridged-permission')).toContain('permission: yes.');
     expect(await ask('bridged-permission 8becbc18_subagent')).toContain('permission: yes.');
+    // agy 1.5.26 asks for its generic `call_mcp_tool`; the server and the tool are in the call's input.
+    expect(await ask('bridged-permission generic:opencode_794f80cc:subagent')).toContain('permission: yes.');
+    expect(await ask('bridged-permission generic:github:subagent')).toContain('permission: no.');
     // `mcp_opencode_db_query` comes from another server (say `opencode_db`): OpenCode's rules decide.
     expect(await ask('bridged-permission db_query')).toContain('permission: no.');
 
