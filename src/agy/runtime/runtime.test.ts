@@ -8,6 +8,7 @@ import { DEFAULT_AGY_ARGS } from '../process/process.ts';
 
 import { createAgyRuntime } from './runtime.ts';
 
+import type { AgyCatalog } from '../../opencode/models/models.types.ts';
 import type { AgyRuntime, RequestPermission } from './runtime.types.ts';
 
 const FAKE_AGY = fileURLToPath(new URL('../../../tests/fixtures/fake-agy.ts', import.meta.url));
@@ -194,6 +195,138 @@ describe('createAgyRuntime edge cases', () => {
 
     expect(seen).toHaveLength(1);
     expect(await second.title()).toBe('Agy: push-title again');
+  });
+
+  it('skips unsupported model options after model switches and does not overwrite the catalog on resume', async () => {
+    const sdkUrl = import.meta.resolve('@agentclientprotocol/sdk');
+
+    const inlineServer = `
+      import { Readable, Writable } from 'node:stream';
+      import { agent, ndJsonStream, PROTOCOL_VERSION } from ${JSON.stringify(sdkUrl)};
+
+      const stream = ndJsonStream(
+        Writable.toWeb(process.stdout),
+        Readable.toWeb(process.stdin),
+      );
+
+      const models = [
+        { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+        { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+        { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+      ];
+
+      function optionsFor(model, thoughtLevel) {
+        const base = [{ id: 'model', name: 'Model', type: 'select', currentValue: model, options: models }];
+
+        if (model === 'gemini-pro-orchestrator-neon') {
+          return base;
+        }
+
+        const levels =
+          model === 'gemini-4-carbon'
+            ? [{ value: 'low', name: 'Low' }]
+            : [
+                { value: 'low', name: 'Low' },
+                { value: 'high', name: 'High' },
+              ];
+
+        return [
+          ...base,
+          { id: 'thought_level', name: 'Thinking Level', type: 'select', currentValue: thoughtLevel, options: levels },
+        ];
+      }
+
+      const activeModel = new Map();
+      const activeThought = new Map();
+
+      let sessions = 0;
+
+      agent()
+        .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION }))
+        .onRequest('session/new', () => {
+          sessions += 1;
+
+          if (sessions === 2) {
+            return { sessionId: 'no-options' };
+          }
+
+          const sessionId = 'session-' + String(sessions);
+
+          activeModel.set(sessionId, 'gemini-4-neon');
+          activeThought.set(sessionId, 'high');
+
+          return {
+            sessionId,
+            configOptions: optionsFor('gemini-4-neon', 'high'),
+          };
+        })
+        .onRequest('session/resume', ({ params }) => ({
+          configOptions: optionsFor('gemini-pro-orchestrator-neon', 'high'),
+          _meta: { resumed: params.sessionId },
+        }))
+        .onRequest('session/set_config_option', ({ params }) => {
+          if (params.sessionId === 'no-options') {
+            return { configOptions: [] };
+          }
+
+          if (params.configId === 'model') {
+            activeModel.set(params.sessionId, params.value);
+
+            const nextThought = params.value === 'gemini-4-carbon' ? 'low' : 'high';
+
+            activeThought.set(params.sessionId, nextThought);
+
+            return { configOptions: optionsFor(params.value, nextThought) };
+          }
+
+          const model = activeModel.get(params.sessionId);
+
+          if (model === 'gemini-pro-orchestrator-neon') {
+            throw new Error('Thinking level "' + params.value + '" is not offered for model "Orchestrator (Neon)"');
+          }
+
+          if (model === 'gemini-4-carbon' && params.value !== 'low') {
+            throw new Error('Thinking level "' + params.value + '" is not offered for model "Gemini 4 Carbon"');
+          }
+
+          activeThought.set(params.sessionId, params.value);
+
+          return { configOptions: optionsFor(model, params.value) };
+        })
+        .connect(stream);
+    `;
+
+    const { agy } = createRuntime(process.execPath, ['--input-type=module', '-e', inlineServer]);
+    const catalogs: AgyCatalog[] = [];
+
+    agy.watchCatalog((catalog) => catalogs.push(catalog));
+
+    const first = await agy.session('ses_first', DIRECTORY, refuse);
+
+    expect(catalogs).toHaveLength(1);
+    expect(catalogs[0]?.thoughtLevels).toEqual(['low', 'high']);
+
+    await first.configure('model', 'gemini-pro-orchestrator-neon');
+    await first.configure('thought_level', 'low');
+    await first.configure('thought_level', 'high');
+
+    await first.configure('model', 'gemini-4-carbon');
+    await first.configure('thought_level', 'high');
+    await first.configure('thought_level', 'low');
+
+    await first.configure('model', 'gemini-4-neon');
+    await first.configure('thought_level', 'low');
+
+    const noOptions = await agy.session('ses_no_options', DIRECTORY, refuse);
+
+    await noOptions.configure('thought_level', 'low');
+
+    const resumed = await agy.session('ses_resumed', DIRECTORY, refuse, 'saved-orchestrator-id');
+
+    await resumed.configure('model', 'gemini-pro-orchestrator-neon');
+    await resumed.configure('thought_level', 'high');
+
+    expect(catalogs).toHaveLength(1);
   });
 });
 
