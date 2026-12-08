@@ -202,6 +202,49 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
+ * A permission handler that records its `name` in `asked` each time `agy` asks it, and selects `optionId`.
+ */
+function answering(asked: string[], name: string, optionId: string): RequestPermission {
+  return () => {
+    asked.push(name);
+
+    return Promise.resolve({ outcome: { outcome: 'selected', optionId } });
+  };
+}
+
+describe('createAgyRuntime permission handler', () => {
+  it('asks the handler of the latest call for a session that is already open', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+    const asked: string[] = [];
+
+    // OpenCode reloads its config and sets the plugin up again: the session stays open in the shared runtime, and the
+    // new plugin instance asks for it with its own handler.
+    const opened = await agy.session('ses_reloaded', DIRECTORY, answering(asked, 'before the reload', 'no'));
+    const session = await agy.session('ses_reloaded', DIRECTORY, answering(asked, 'after the reload', 'yes'));
+
+    expect(session.id).toBe(opened.id);
+
+    await session.prompt([{ type: 'text', text: 'permission' }], () => {});
+
+    expect(asked).toEqual(['after the reload']);
+  });
+
+  it('asks the handler of the latest call for a session that is still opening', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+    const asked: string[] = [];
+
+    const [, session] = await Promise.all([
+      agy.session('ses_opening', DIRECTORY, answering(asked, 'first', 'no')),
+      agy.session('ses_opening', DIRECTORY, answering(asked, 'second', 'yes')),
+    ]);
+
+    await session.prompt([{ type: 'text', text: 'permission' }], () => {});
+
+    expect(asked).toEqual(['second']);
+  });
+});
+
+/**
  * Starts a turn that waits on its permission request until `allow` runs: it keeps `agy` busy, so only sessions go idle.
  */
 async function busyTurn(agy: AgyRuntime): Promise<{ allow: () => void; turn: Promise<unknown> }> {

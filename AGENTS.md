@@ -92,7 +92,7 @@ in a domain folder.
   with the event that says why it runs; `permission/` maps permission requests to OpenCode's rules; `ids/` types
   OpenCode's branded IDs; `ai-sdk/` derives the AI SDK types from OpenCode's.
 - `src/agy/runtime/`: one `agy acp` process, started on first use: the catalog, one ACP session per OpenCode
-  session, update routing, each session's permission handler (the location that opened it), and the runtime's tools
+  session, update routing, each session's permission handler (the latest location that asked for it), and the runtime's tools
   bridge and turn runner. `src/agy/pool/` shares one runtime among the plugin instances of an OpenCode server (one per
   location) through explicit leases; the last release ends `agy`. `src/agy/process/` starts `agy acp` and wraps its
   stdio as an ACP stream.

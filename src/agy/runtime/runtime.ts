@@ -17,7 +17,6 @@ import type {
   AgySession,
   RequestPermission,
   SessionActivity,
-  SessionOwner,
 } from './runtime.types.ts';
 import type {
   InitializeResponse,
@@ -46,9 +45,14 @@ const NONE: ReadonlySet<string> = new Set();
  * @returns The runtime.
  */
 export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
-  // Turn listeners by ACP session ID, and the OpenCode session (with its permission handler) each belongs to.
+  // Turn listeners by ACP session ID, and the OpenCode session each belongs to.
   const listeners = new Map<string, (update: SessionUpdate) => void>();
-  const owners = new Map<string, SessionOwner>();
+  const owners = new Map<string, string>();
+
+  // Each OpenCode session's permission handler: the one of the latest call for the session. OpenCode sets the plugin up
+  // again when it reloads its config, while the session stays open here; the handler of the earlier setup stops
+  // answering then.
+  const permissions = new Map<string, RequestPermission>();
   const sessions = new Map<string, Promise<AgySession>>();
   const knownSessions = new Map<string, string>();
   const catalogListeners = new Set<(catalog: AgyCatalog) => void>();
@@ -359,9 +363,9 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
             const title = update.title.trim();
             const owner = owners.get(sessionId);
 
-            if (title.length > 0 && owner) {
+            if (title.length > 0 && owner !== undefined) {
               for (const listener of titleListeners) {
-                listener(owner.sessionID, title);
+                listener(owner, title);
               }
             }
           }
@@ -369,11 +373,11 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
           listeners.get(sessionId)?.(update);
         },
         requestPermission: (request, signal) => {
-          const owner = owners.get(request.sessionId);
+          // An ACP session this runtime no longer has belongs to no OpenCode session, so no handler decides for it.
+          const owner = owners.get(request.sessionId) ?? '';
+          const decide = permissions.get(owner);
 
-          return owner
-            ? owner.requestPermission(request, owner.sessionID, signal)
-            : Promise.resolve({ outcome: { outcome: 'cancelled' } });
+          return decide ? decide(request, owner, signal) : Promise.resolve({ outcome: { outcome: 'cancelled' } });
         },
       });
 
@@ -450,7 +454,6 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   async function open(
     sessionID: string,
     cwd: string,
-    requestPermission: RequestPermission,
     resumeId: string | undefined,
     tools: readonly BridgeTool[],
     isCurrent: () => boolean,
@@ -499,7 +502,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
       if (isCurrent()) {
         knownSessions.set(sessionID, id);
-        owners.set(id, { sessionID, requestPermission });
+        owners.set(id, sessionID);
 
         if (mcpServers.length > 0) {
           bridgedSessions.add(sessionID);
@@ -550,6 +553,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     },
     session: (sessionID, cwd, requestPermission, resumeId, tools = [], registry) => {
       bridge?.setTools(sessionID, tools);
+      permissions.set(sessionID, requestPermission);
 
       if (registry) {
         registries.set(sessionID, registry);
@@ -569,7 +573,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
         const isCurrent = () => sessions.get(sessionID) === opened;
 
-        opened = open(sessionID, cwd, requestPermission, resumeId, tools, isCurrent);
+        opened = open(sessionID, cwd, resumeId, tools, isCurrent);
 
         session = opened;
         sessions.set(sessionID, opened);
@@ -592,6 +596,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     forget: async (sessionID) => {
       knownSessions.delete(sessionID);
       registries.delete(sessionID);
+      permissions.delete(sessionID);
 
       await release(sessionID);
     },
