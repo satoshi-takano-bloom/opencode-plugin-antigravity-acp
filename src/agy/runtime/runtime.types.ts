@@ -199,7 +199,8 @@ export type AgyRuntime = {
    *
    * @param sessionID The OpenCode session ID.
    * @param cwd The absolute directory the session works in.
-   * @param requestPermission Decides the session's permission requests; the first call's handler is kept.
+   * @param requestPermission Decides the session's permission requests; every call records it for the session, so the
+   * latest call's handler answers, also for a session an earlier plugin instance opened.
    * @param resumeId Optional ACP session ID persisted from an earlier run, used when this runtime has none in memory.
    * @param tools The OpenCode tools the request offers `agy` through the bridge; empty or omitted for none. Every call
    * records them as the session's bridged tools; only the call that opens the ACP session decides whether it gets the
@@ -318,18 +319,4 @@ export type SessionActivity = {
    * The pending idle close, or `undefined` while an operation runs or idle closing is off.
    */
   timer: ReturnType<typeof setTimeout> | undefined;
-};
-
-/**
- * The OpenCode session an ACP session belongs to, and who decides its permission requests.
- */
-export type SessionOwner = {
-  /**
-   * The OpenCode session ID.
-   */
-  readonly sessionID: string;
-  /**
-   * The permission handler of the location that opened the session.
-   */
-  readonly requestPermission: RequestPermission;
 };
