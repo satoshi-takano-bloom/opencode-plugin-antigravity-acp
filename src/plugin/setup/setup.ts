@@ -15,9 +15,11 @@ import {
   withContextWindow,
 } from '../../opencode/models/models.ts';
 import { PROVIDER_ID } from '../../opencode/models/models.types.ts';
+import { createPendingStore } from '../../opencode/pending/pending.ts';
 import { answerPermission, permissionCheckFor } from '../../opencode/permission/permission.ts';
 import { parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
-import { isBridgedToolName, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
+import { isBridgedToolName, toHookToolResult, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
+import { BRIDGED_CALL_PREFIX } from '../../opencode/tools/tools.types.ts';
 import { readOptions } from '../options/options.ts';
 
 import type { AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
@@ -29,6 +31,7 @@ import type { Model, Plugin } from '@opencode/plugin';
 import type { AISDKHooks } from '@opencode/plugin/promise/aisdk';
 import type { ProviderEditor } from '@opencode/plugin/promise/provider';
 import type { SessionHooks } from '@opencode/plugin/promise/session';
+import type { ToolHooks } from '@opencode/plugin/promise/tool';
 
 /**
  * The provider package OpenCode is told about. The `aisdk:` prefix routes it through the AI SDK hooks, where this
@@ -102,7 +105,18 @@ const EXECUTION_EVENTS = ['session.execution.interrupted', 'session.execution.fa
 const DELETION_EVENTS = ['session.deleted'] as const;
 
 /**
- * Scopes every hook to the `antigravity` provider: other providers' requests never reach them.
+ * Live inputs that can disappear from the model prompt after an automatic compaction.
+ */
+const INPUT_EVENTS = [
+  'session.inbox.enqueued',
+  'session.inbox.delivered',
+  'session.inbox.cancelled',
+  'session.synthetic',
+  'session.skill.activated',
+] as const;
+
+/**
+ * Scopes model hooks to Antigravity. The model-independent inbox and tool hooks only record local state.
  */
 const HOOK_OPTIONS = {
   providerID: PROVIDER_ID,
@@ -178,6 +192,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   const toolRegistry = async () => (await context.tool.list()).map(toRegistryTool).filter((tool) => !excludedTool(tool));
 
   const attachments = createAttachments();
+  const pending = createPendingStore();
   const languageModels = new Map<string, LanguageModel>();
   const savedSessions = parseSessionMapping(await context.storage.get(SESSIONS_KEY).catch(() => undefined));
   const provisionalTitles = new Map<string, string>();
@@ -217,6 +232,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     if (!model) {
       model = createLanguageModel(modelId, {
         runtime,
+        pending,
         directory: context.location.directory,
         tools: options.tools,
         models: options.models,
@@ -295,6 +311,18 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   function languageCallback(input: AISDKHooks['language']): void {
     input.language = languageModel(input.model.id);
+  }
+
+  function promptCallback(event: SessionHooks['prompt']): void {
+    if (event.delivery !== 'queue') {
+      pending.expectPrompt(event.sessionID, event.messageID);
+    }
+  }
+
+  function toolExecuteAfterCallback(event: ToolHooks['execute.after']): void {
+    if (event.id.startsWith(BRIDGED_CALL_PREFIX)) {
+      pending.recordToolResult(event.sessionID, { toolCallId: event.id, result: toHookToolResult(event) });
+    }
   }
 
   async function modelRequestCallback(event: SessionHooks['model.request']): Promise<void> {
@@ -406,6 +434,11 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     // Only a compaction the user asked for runs in `agy`: one OpenCode starts on its own, or one whose reason never
     // arrives, is answered here.
     const reason = await compactionReasons.reasonFor(event.sessionID, COMPACTION_REASON_TIMEOUT);
+
+    if (reason === 'manual') {
+      pending.clearTurn(event.sessionID);
+    }
+
     const savedId = reason === 'manual' ? savedSessionId(event.sessionID) : undefined;
 
     const session =
@@ -436,6 +469,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   }
 
   async function forgetSession(sessionID: string): Promise<void> {
+    pending.clear(sessionID);
     provisionalTitles.delete(sessionID);
     knownAgyTitles.delete(sessionID);
     syncedTitles.delete(sessionID);
@@ -453,7 +487,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   const watchEvents = async () => {
     try {
       const events = context.event.subscribe({
-        types: [...COMPACTION_EVENTS, ...EXECUTION_EVENTS, ...DELETION_EVENTS],
+        types: [...COMPACTION_EVENTS, ...EXECUTION_EVENTS, ...DELETION_EVENTS, ...INPUT_EVENTS],
         signal: stopEvents.signal,
       });
 
@@ -464,7 +498,24 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
           compactionReasons.finished(event.data.sessionID);
         } else if (event.type === 'session.deleted') {
           void forgetSession(event.data.sessionID);
+        } else if (event.type === 'session.inbox.enqueued') {
+          const { sessionID, inboxID, item } = event.data;
+
+          if (item.type === 'user') {
+            const { text, skills, files } = item.payload;
+
+            pending.enqueue(sessionID, inboxID, { kind: 'user', text, skills, files });
+          } else if (item.type === 'synthetic') {
+            pending.enqueue(sessionID, inboxID, { kind: 'text', text: item.payload.text });
+          }
+        } else if (event.type === 'session.inbox.delivered') {
+          pending.deliver(event.data.sessionID, event.data.inboxID);
+        } else if (event.type === 'session.inbox.cancelled') {
+          pending.cancel(event.data.sessionID, event.data.inboxID);
+        } else if (event.type === 'session.synthetic' || event.type === 'session.skill.activated') {
+          pending.addDelivered(event.data.sessionID, { kind: 'text', text: event.data.text });
         } else {
+          pending.clearTurn(event.data.sessionID);
           runtime.turns.interrupt(event.data.sessionID);
         }
       }
@@ -503,11 +554,17 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     await context.session.hook('title', titleCallback, HOOK_OPTIONS);
     await context.session.hook('compaction', compactionCallback, HOOK_OPTIONS);
     await context.session.hook('retry', retryCallback, HOOK_OPTIONS);
+    await context.session.hook('prompt', promptCallback);
+
+    if (options.tools) {
+      await context.tool.hook('execute.after', toolExecuteAfterCallback);
+    }
   } catch (error: unknown) {
     stopWatching();
     stopWatchingTitles();
 
     stopEvents.abort();
+    pending.dispose();
 
     await Promise.all([lease.release(), attachments.dispose()]);
 
@@ -530,6 +587,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     stopWatchingTitles();
 
     stopEvents.abort();
+    pending.dispose();
 
     await Promise.all([lease.release(), attachments.dispose()]);
   };

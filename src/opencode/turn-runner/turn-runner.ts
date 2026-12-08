@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { isBridgedToolName } from '../tools/tools.ts';
+import { BRIDGED_CALL_PREFIX } from '../tools/tools.types.ts';
 import { createTurnTranslator } from '../turn/turn.ts';
 
 import { PARK_SETTLE, PARK_TTL, PREVIOUS_TURN_TIMEOUT } from './turn-runner.types.ts';
@@ -353,7 +354,7 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
         return;
       }
 
-      const toolCallId = `opencode-${randomUUID()}`;
+      const toolCallId = `${BRIDGED_CALL_PREFIX}${randomUUID()}`;
 
       const onCut = () => {
         // agy gave up on a call OpenCode has not answered (its 3-minute limit): the turn ends rather than run on unseen.

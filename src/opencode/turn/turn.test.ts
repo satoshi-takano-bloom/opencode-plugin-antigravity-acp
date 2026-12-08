@@ -391,6 +391,9 @@ describe('createTurnTranslator', () => {
 
     translator.update({ sessionUpdate: 'usage_update', used: 500, size: 1_000 });
 
-    expect(translator.park().at(-1)).toMatchObject({ usage: { inputTokens: { total: 500, noCache: 500 } } });
+    expect(translator.park().at(-1)).toMatchObject({ usage: { inputTokens: { total: 0, noCache: 0 } } });
+    expect(translator.finish({ stopReason: 'end_turn' }).at(-1)).toMatchObject({
+      usage: { inputTokens: { total: 500, noCache: 500 } },
+    });
   });
 });

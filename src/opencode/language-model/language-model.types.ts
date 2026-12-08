@@ -1,5 +1,6 @@
 import type { AgyRuntime, AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { ModelScope } from '../models/models.types.ts';
+import type { PendingStore } from '../pending/pending.types.ts';
 import type { StageFile } from '../prompt/prompt.types.ts';
 import type { ToolMatcher, ToolRegistry } from '../tools/tools.types.ts';
 
@@ -22,6 +23,10 @@ export type LanguageModelContext = {
    * The runtime that owns the `agy acp` process and its sessions.
    */
   readonly runtime: AgyRuntime;
+  /**
+   * This location's live inputs and bridged results. Without it a checkpoint alone cannot start a turn.
+   */
+  readonly pending?: PendingStore;
   /**
    * The absolute directory new ACP sessions work in: the plugin's OpenCode location.
    */

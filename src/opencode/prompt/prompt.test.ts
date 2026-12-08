@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vite-plus/test';
 
-import { backgroundCommand, toAcpPrompt } from './prompt.ts';
+import { backgroundCommand, hasCheckpoint, toAcpPrompt } from './prompt.ts';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
 import type { StagedFile, StageFile } from './prompt.types.ts';
@@ -10,6 +10,25 @@ import type { StagedFile, StageFile } from './prompt.types.ts';
 const refuseStaging: StageFile = () => Promise.reject(new Error('nothing should be staged'));
 
 describe('toAcpPrompt', () => {
+  it('recognizes only a checkpoint opening in new user text', () => {
+    const checkpoint: PromptMessage = { role: 'user', content: [{ type: 'text', text: '  <conversation-checkpoint>' }] };
+
+    expect(hasCheckpoint([checkpoint])).toBe(true);
+    expect(
+      hasCheckpoint([
+        checkpoint,
+        { role: 'assistant', content: [] },
+        { role: 'system', content: '<conversation-checkpoint>' },
+        {
+          role: 'user',
+          content: [
+            { type: 'file', data: '', mediaType: 'text/plain' },
+            { type: 'text', text: 'see <conversation-checkpoint>' },
+          ],
+        },
+      ]),
+    ).toBe(false);
+  });
   it('sends only the user input after the last assistant message', async () => {
     const prompt: PromptMessage[] = [
       { role: 'system', content: 'OpenCode instructions' },

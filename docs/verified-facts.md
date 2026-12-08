@@ -129,6 +129,11 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   starts: wait for it in the hook. `opencode api session.compact --param sessionID=… -d '{}'` starts a manual one.
 - After a compaction, the next request starts with a user message holding the summary in
   `<conversation-checkpoint>…</conversation-checkpoint>`.
+- OpenCode 2.4.5 (2026-12-08): auto compaction immediately before a model call records the checkpoint **after** the
+  triggering user message. `doStream` gets only the checkpoint as user input; its `<recent-context>` renders
+  attachments as text placeholders. With background compaction, the compaction hook ran at idle, **not** when the
+  next prompt reused its result. Checked in the same server with `experimental.background_compaction: true` and with
+  the 2.4.5 schema's `compaction.background: true`. In both modes the recovered PDF reached fake `agy` as a `resource_link`.
 - A `context` hook scoped to `{ providerID: 'antigravity' }` removes tools from `event.tools` before they reach
   `doStream`, for that provider only (2.4.3, 2026-12-03; still so in 2.4.5). It does not reach Code Mode.
 - Permission actions are V2 names: commands are `shell` (V1's `bash`). A rule with no match means `ask`; a `deny`
