@@ -25,6 +25,29 @@ export const AGY_OWN_TOOLS: ReadonlySet<string> = new Set([
 export const BRIDGED_TOOL_PREFIX = 'mcp_opencode_';
 
 /**
+ * The tool through which `agy` 1.5.26 reaches every MCP server, the bridge too: its input names the server
+ * (`ServerName`) and the tool (`ToolName`).
+ */
+export const GENERIC_MCP_TOOL = 'call_mcp_tool';
+
+/**
+ * What tells one of `agy`'s tool calls from a call to the bridge: a permission request's `toolCall`, a `tool_call` or
+ * a `tool_call_update`.
+ */
+export interface AgyToolCall {
+  /**
+   * The tool `agy` names: `mcp_opencode_skill`, `call_mcp_tool`, `read_file`. Missing in updates that carry only a
+   * status.
+   */
+  readonly name?: string | null;
+
+  /**
+   * The call's input as `agy` reports it; for `call_mcp_tool`, `{ ServerName, ToolName, Arguments }`.
+   */
+  readonly rawInput?: unknown;
+}
+
+/**
  * Prefix of call IDs issued by this plugin for tools OpenCode executes.
  */
 export const BRIDGED_CALL_PREFIX: string = 'opencode-';

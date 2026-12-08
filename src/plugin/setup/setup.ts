@@ -18,7 +18,7 @@ import { PROVIDER_ID } from '../../opencode/models/models.types.ts';
 import { createPendingStore } from '../../opencode/pending/pending.ts';
 import { answerPermission, permissionCheckFor } from '../../opencode/permission/permission.ts';
 import { parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
-import { isBridgedToolName, toHookToolResult, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
+import { isBridgedCall, toHookToolResult, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
 import { BRIDGED_CALL_PREFIX } from '../../opencode/tools/tools.types.ts';
 import { readOptions } from '../options/options.ts';
 
@@ -164,7 +164,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   const requestPermission: RequestPermission = async (request, sessionID) => {
     // A call to the bridge only hands the tool to OpenCode, which applies its own rules when it runs it.
-    if (isBridgedToolName(request.toolCall.name, runtime.offered(sessionID))) {
+    if (isBridgedCall(request.toolCall, runtime.offered(sessionID))) {
       return answerPermission(request.options, true);
     }
 

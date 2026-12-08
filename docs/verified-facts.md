@@ -36,9 +36,15 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   `totalTokens` equals the turn's last `usage_update.used`. On multi-step turns (with tool calls), `usage` sums every
   internal model call and can exceed the context window, while `usage_update.used` tracks the actual context occupancy.
   The `usage_update` arrives before the response. Resuming a session sends none.
-- `agy` compacts a session on its own near a server-chosen threshold (reported around 256k tokens on 1M models);
-  `AGY_CLI_AUTO_COMPACT_OVERRIDE` (`700000`, `800K`, `80%`) changes it. A leading `/compact` prompt over ACP runs the
-  compaction: the turn ends `end_turn` with no text.
+- `agy` compacts a session on its own at a server-chosen threshold: about 512k tokens on 1M models (1.5.25 and
+  1.5.26, 2026-12-08: of 15 `CHECKPOINT` steps in session transcripts, 11 ran at 512k to 519k of input plus cache
+  read). The context after one is 20k to 35k, and `usage_update.used` follows it. A leading `/compact` prompt over
+  ACP runs the compaction: the turn ends `end_turn` with no text.
+- `AGY_CLI_AUTO_COMPACT_OVERRIDE` (`700000`, `800K`, `80%`) shows in the TUI's `/context` (`Auto-compact at 400.0k
+  tokens (overridden by AGY_CLI_AUTO_COMPACT_OVERRIDE=400K)`; `Auto-compact at server default` without it) but did
+  **not** move the threshold over ACP (1.5.26, 2026-12-08, `gemini-pro-orchestrator-neon`): with `60K`, `150K` and
+  `400K`, sessions grew to 93k, 377k and 497k of context with no checkpoint. `/context` is not among the commands
+  `agy` announces over ACP.
 - A prompt whose text starts with one of the commands `agy` announces (`available_commands_update`, right after
   `session/new`: its own and the user's skills) runs that command. OpenCode passes `/schedule …` and the like through
   as plain text.
@@ -59,6 +65,13 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
 
 - A stdio server in `session/new` `mcpServers` is started per session (`initialize`, `tools/list`) and gets `SIGTERM`
   on `session/close`. The model sees each tool directly as `mcp_<server>_<tool>`.
+- 1.5.26 (2026-12-08, `gemini-pro-orchestrator-neon`): the model reaches a `session/new` server's tool through the
+  generic `call_mcp_tool` instead, after reading the tool's schema from
+  `~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`. The permission request's `toolCall`, the `tool_call` and
+  every `tool_call_update` carry `name: call_mcp_tool`, `kind: execute`, the title `MCP Tool <tool>` and `rawInput`
+  `{ ServerName, ToolName, Arguments }`, from the first `tool_call` on; `ServerName` is `opencode`, or
+  `opencode_<8hex>` when sessions share the process. The call stays `in_progress` until the server answers. The
+  server gets a `server/discover` request before `initialize`.
 - Before each `tools/call`, `agy` sends `session/request_permission` (`allow` / `deny`) for the call, and reports it as
   a `tool_call` (`kind: other`) whose `rawInput` adds a `toolSummary` that the MCP arguments do not carry.
 - Each `tools/call` carries `_meta` with `antigravity.google/conversation_id` (the ACP session ID),

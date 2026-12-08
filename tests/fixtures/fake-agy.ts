@@ -1,7 +1,8 @@
 // A stand-in for `agy acp`: an ACP server on stdio shaped like agy 1.5.16. `session/new` offers Gemini, Claude
 // and GPT-OSS models and the thinking levels; each turn thinks, runs one tool and answers with the prompt's text.
 // A prompt containing "permission" asks for permission first and reports the outcome ("bridged-permission" asks it
-// for `mcp_opencode_skill`, or `mcp_opencode_db_query` when the prompt also says `db_query`); a leading `/compact`
+// for `mcp_opencode_skill`, or for `mcp_opencode_<name>` when a name follows, or, like agy 1.5.26, for the generic
+// `call_mcp_tool` of `<server>` and `<tool>` when `generic:<server>:<tool>` follows); a leading `/compact`
 // compacts. Right after `session/new` it announces its slash commands, as agy does. It reports the arguments it was
 // started with in `initialize`, and the options set on a session in its answer. Like agy 1.5.20 it advertises
 // `_meta.antigravity.systemPrompt.append` (not with `FAKE_AGY_NO_APPEND=1`); a prompt containing `show-append` answers
@@ -335,18 +336,27 @@ agent()
 
     if (text.includes('permission')) {
       const bridgedPermission = /bridged-permission(?:\s+(\S+))?/.exec(text);
+      const generic = /^generic:([^:]+):(.+)$/.exec(bridgedPermission?.[1] ?? '');
 
       const answer = await client.request('session/request_permission', {
         sessionId,
-        toolCall: bridgedPermission
+        toolCall: generic
           ? {
               toolCallId: 'perm-1',
-              title: 'mcp tool',
-              name: `mcp_opencode_${bridgedPermission[1] ?? 'skill'}`,
-              kind: 'other',
-              rawInput: {},
+              title: `MCP Tool ${generic[2]}`,
+              name: 'call_mcp_tool',
+              kind: 'execute',
+              rawInput: { Arguments: {}, ServerName: generic[1], ToolName: generic[2] },
             }
-          : { toolCallId: 'perm-1', title: 'Run rm -rf build', kind: 'execute', rawInput: { command: 'rm -rf build' } },
+          : bridgedPermission
+            ? {
+                toolCallId: 'perm-1',
+                title: 'mcp tool',
+                name: `mcp_opencode_${bridgedPermission[1] ?? 'skill'}`,
+                kind: 'other',
+                rawInput: {},
+              }
+            : { toolCallId: 'perm-1', title: 'Run rm -rf build', kind: 'execute', rawInput: { command: 'rm -rf build' } },
         options: [
           { optionId: 'yes', name: 'Allow', kind: 'allow_once' },
           { optionId: 'no', name: 'Deny', kind: 'reject_once' },

@@ -1,8 +1,16 @@
-import { AGY_OWN_TOOLS, BRIDGED_TOOL_PREFIX, GROUP_MEMBER_LIMIT, TOOL_LINE_LIMIT, TOOLS_PROMPT } from './tools.types.ts';
+import {
+  AGY_OWN_TOOLS,
+  BRIDGED_TOOL_PREFIX,
+  GENERIC_MCP_TOOL,
+  GROUP_MEMBER_LIMIT,
+  TOOL_LINE_LIMIT,
+  TOOLS_PROMPT,
+} from './tools.types.ts';
 
 import type { BridgeTool, CallToolResult, McpContent } from '../../mcp/bridge/bridge.types.ts';
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
 import type {
+  AgyToolCall,
   BridgeToolResult,
   CodemodeLine,
   OfferedTool,
@@ -24,6 +32,9 @@ const DENIED = 'The user denied this tool call.';
  * sessions share one `agy acp` process, followed by the separator before the tool name.
  */
 const BRIDGED_SERVER_SUFFIX = /^[0-9a-f]{8}_/;
+
+// The bridge's server as `call_mcp_tool` names it: `opencode`, or `opencode_<8hex>` across concurrent sessions.
+const BRIDGED_SERVER_NAME = /^opencode(?:_[0-9a-f]{8})?$/;
 
 /**
  * The OpenCode tools a request offers that `agy` gets through the bridge: function tools, minus the ones `agy` has
@@ -216,6 +227,35 @@ export function isBridgedToolName(name: string | null | undefined, offered: Read
   const rest = name.slice(BRIDGED_TOOL_PREFIX.length);
 
   return offered.has(rest) || (BRIDGED_SERVER_SUFFIX.test(rest) && offered.has(rest.replace(BRIDGED_SERVER_SUFFIX, '')));
+}
+
+/**
+ * Whether one of `agy`'s tool calls is a call to the bridge: one named like a bridged tool (`isBridgedToolName`), or
+ * `agy`'s generic `call_mcp_tool` (1.5.26) whose input names the bridge's server (`opencode`, or `opencode_<8hex>`
+ * across concurrent sessions) and a tool the session offers. The generic call to any other server is `agy`'s own.
+ *
+ * @param call The permission request's `toolCall`, the `tool_call` or the `tool_call_update`.
+ * @param offered The names of the tools bridged for the session.
+ *
+ * @returns `true` for a bridged call.
+ *
+ * @example
+ * isBridgedCall({ name: 'call_mcp_tool', rawInput: { ServerName: 'opencode_794f80cc', ToolName: 'subagent' } }, offered);
+ */
+export function isBridgedCall(call: AgyToolCall, offered: ReadonlySet<string>): boolean {
+  if (call.name !== GENERIC_MCP_TOOL) {
+    return isBridgedToolName(call.name, offered);
+  }
+
+  const input = call.rawInput;
+
+  if (input === null || typeof input !== 'object' || !('ServerName' in input) || !('ToolName' in input)) {
+    return false;
+  }
+
+  const { ServerName: server, ToolName: tool } = input;
+
+  return typeof server === 'string' && BRIDGED_SERVER_NAME.test(server) && typeof tool === 'string' && offered.has(tool);
 }
 
 /**

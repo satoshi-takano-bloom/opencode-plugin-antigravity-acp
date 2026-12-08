@@ -253,7 +253,7 @@ export type AgyRuntime = {
    *
    * @example
    * ```ts
-   * if (isBridgedToolName(request.toolCall.name, runtime.offered(sessionID))) {
+   * if (isBridgedCall(request.toolCall, runtime.offered(sessionID))) {
    *   return answerPermission(request.options, true);
    * }
    * ```

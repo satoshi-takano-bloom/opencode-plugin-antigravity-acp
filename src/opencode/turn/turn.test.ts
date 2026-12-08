@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { isBridgedToolName } from '../tools/tools.ts';
+import { isBridgedCall } from '../tools/tools.ts';
 
 import { createTurnTranslator } from './turn.ts';
 
@@ -309,7 +309,7 @@ describe('createTurnTranslator', () => {
 
   it('does not stream agy’s calls to the bridge, which OpenCode shows as the tool it runs', () => {
     const offered = new Set(['skill', 'question', 'subagent']);
-    const translator = createTurnTranslator((name) => isBridgedToolName(name, offered));
+    const translator = createTurnTranslator((call) => isBridgedCall(call, offered));
 
     const hidden = [
       ...translator.update({
@@ -333,9 +333,44 @@ describe('createTurnTranslator', () => {
         status: 'pending',
       }),
       ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-3', status: 'completed' }),
+      // agy 1.5.26 reaches the bridge through its generic `call_mcp_tool`; the server and tool are in its input.
+      ...translator.update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'mcp-4',
+        title: 'MCP Tool subagent',
+        name: 'call_mcp_tool',
+        kind: 'execute',
+        status: 'in_progress',
+        rawInput: { Arguments: { task: 'check' }, ServerName: 'opencode_794f80cc', ToolName: 'subagent' },
+      }),
+      ...translator.update({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'mcp-4',
+        title: 'MCP Tool subagent',
+        name: 'call_mcp_tool',
+        kind: 'execute',
+        status: 'pending',
+        rawInput: { Arguments: { task: 'check' }, ServerName: 'opencode_794f80cc', ToolName: 'subagent' },
+      }),
     ];
 
     expect(hidden).toEqual([]);
+    expect(translator.unsettled()).toBe(false);
+
+    // The generic call to another MCP server is agy's to show, and waits for its result.
+    expect(
+      translator.update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'gh-1',
+        title: 'MCP Tool search',
+        name: 'call_mcp_tool',
+        kind: 'execute',
+        status: 'in_progress',
+        rawInput: { Arguments: {}, ServerName: 'github', ToolName: 'search' },
+      }),
+    ).toMatchObject([{ type: 'tool-call', toolCallId: 'gh-1', toolName: 'call_mcp_tool', providerExecuted: true }]);
+    expect(translator.unsettled()).toBe(true);
+    translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'gh-1', status: 'completed' });
     expect(translator.unsettled()).toBe(false);
 
     // Another server's tool whose name only starts like the bridge's is agy's to show.

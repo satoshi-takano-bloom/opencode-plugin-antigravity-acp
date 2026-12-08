@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { isBridgedToolName } from '../tools/tools.ts';
+import { isBridgedCall } from '../tools/tools.ts';
 import { BRIDGED_CALL_PREFIX } from '../tools/tools.types.ts';
 import { createTurnTranslator } from '../turn/turn.ts';
 
@@ -263,7 +263,7 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
 
       const turn: LiveTurn = {
         sessionID,
-        translator: createTurnTranslator((name) => isBridgedToolName(name, bridged)),
+        translator: createTurnTranslator((call) => isBridgedCall(call, bridged)),
         controller: new AbortController(),
         pending: new Map(),
         issued: new Set(),

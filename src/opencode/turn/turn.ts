@@ -1,4 +1,5 @@
 import type { FinishReason, StreamPart } from '../ai-sdk/ai-sdk.types.ts';
+import type { AgyToolCall } from '../tools/tools.types.ts';
 import type { BlockKind, FinishUsage, OpenBlock, ToolResult, ToolState, TurnTranslator, TurnUsage } from './turn.types.ts';
 import type { PromptResponse, StopReason, ToolCall, ToolCallContent, ToolCallUpdate } from '@agentclientprotocol/sdk';
 
@@ -13,12 +14,12 @@ const FINISH_REASONS: Readonly<Record<StopReason, FinishReason['unified']>> = {
 /**
  * Creates the translator for one turn.
  *
- * @param isBridged Tells `agy`'s calls to the bridge by their tool name (`mcp_opencode_skill`); those are not
- * streamed. By default none is.
+ * @param isBridged Tells `agy`'s calls to the bridge by their tool name (`mcp_opencode_skill`) or, for its generic
+ * `call_mcp_tool`, by their input; those are not streamed. By default none is.
  *
  * @returns A translator with no open block and no tool calls.
  */
-export function createTurnTranslator(isBridged: (name: string | null | undefined) => boolean = () => false): TurnTranslator {
+export function createTurnTranslator(isBridged: (call: AgyToolCall) => boolean = () => false): TurnTranslator {
   const tools = new Map<string, ToolState>();
 
   // `agy`'s calls to the bridge: OpenCode shows the tool call it runs itself, so they are not streamed.
@@ -108,7 +109,7 @@ export function createTurnTranslator(isBridged: (name: string | null | undefined
         }
 
         case 'tool_call': {
-          if (isBridged(update.name)) {
+          if (isBridged(update)) {
             bridged.add(update.toolCallId);
 
             return [];
@@ -118,7 +119,7 @@ export function createTurnTranslator(isBridged: (name: string | null | undefined
         }
 
         case 'tool_call_update': {
-          if (bridged.has(update.toolCallId) || isBridged(update.name)) {
+          if (bridged.has(update.toolCallId) || isBridged(update)) {
             bridged.add(update.toolCallId);
 
             return [];
