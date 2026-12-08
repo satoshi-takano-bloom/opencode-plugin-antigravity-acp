@@ -19,6 +19,11 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, three `gemini-pro-orchestrator*`, `claude-opus-5-5` and
   `claude-sonnet-5-5` (GPT-OSS, offered in 1.5.16, is gone). 1.3.0 offered Claude only to clients whose
   `clientInfo.name` was on an allowlist (Zed, Xcode, JetBrains; antigravity-cli issue #1318).
+- `thought_level` is model-specific (1.5.25, 2026-12-08): `gemini-4-neon` and `gemini-4-hydrogen` offer `low`, `medium`,
+  `high` and `xhigh`; `gemini-4-carbon`, `claude-opus-5-5` and `claude-sonnet-5-5` offer `low`, `medium` and `high`;
+  the three `gemini-pro-orchestrator*` models omit `thought_level` completely, and sending `session/set_config_option`
+  for `thought_level` while one is active rejects with `-32602` (`Thinking level "…" is not offered for model …`). Both
+  `session/set_config_option` (`model`) and `session/resume` return only the active model's current options.
 - `session/new` also returns the plan in `_meta.antigravity.tier` (`{ name, id, upgradeUri }`), and each session sends
   `usage_update` with `used` and the context window `size` (1,048,576). Nothing in ACP reports remaining quota.
 - Sessions persist on disk: a new `agy` process lists them (`session/list` by `cwd`) and reopens them with

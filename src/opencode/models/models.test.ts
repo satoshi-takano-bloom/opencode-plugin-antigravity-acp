@@ -6,6 +6,7 @@ import {
   limitCatalog,
   parseCatalog,
   readCatalog,
+  selectOptionsOf,
   toModelInfo,
   withContextWindow,
 } from './models.ts';
@@ -66,6 +67,43 @@ describe('readCatalog', () => {
 
   it('is empty when agy sends no options', () => {
     expect(readCatalog(undefined)).toEqual({ models: [], thoughtLevels: [] });
+  });
+});
+
+describe('selectOptionsOf', () => {
+  it('reads flat and grouped select options and returns empty for other types', () => {
+    const flat: SessionConfigOption = {
+      id: 'model',
+      name: 'Model',
+      type: 'select',
+      currentValue: 'gemini-4-neon',
+      options: [{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+    };
+
+    const grouped: SessionConfigOption = {
+      id: 'model',
+      name: 'Model',
+      type: 'select',
+      currentValue: 'gemini-pro-orchestrator-neon',
+      options: [
+        {
+          group: 'orchestrator',
+          name: 'Orchestrator',
+          options: [{ value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' }],
+        },
+      ],
+    };
+
+    const toggle: SessionConfigOption = {
+      id: 'flag',
+      name: 'Flag',
+      type: 'boolean',
+      currentValue: false,
+    };
+
+    expect(selectOptionsOf(flat)).toEqual([{ value: 'gemini-4-neon', name: 'Gemini 4 Neon' }]);
+    expect(selectOptionsOf(grouped)).toEqual([{ value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' }]);
+    expect(selectOptionsOf(toggle)).toEqual([]);
   });
 });
 
@@ -180,5 +218,19 @@ describe('context windows', () => {
       models: [{ id: 'gemini-4-neon', name: 'N' }],
       thoughtLevels: [],
     });
+  });
+
+  it('keeps previous thinking levels when a catalog arrives without any', () => {
+    const withoutThoughtLevels = {
+      models: [{ id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' }],
+      thoughtLevels: [],
+    };
+
+    expect(keepContextWindows(withoutThoughtLevels, catalog)).toEqual({
+      models: [{ id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' }],
+      thoughtLevels: ['low'],
+    });
+
+    expect(keepContextWindows(withoutThoughtLevels, undefined)).toEqual(withoutThoughtLevels);
   });
 });

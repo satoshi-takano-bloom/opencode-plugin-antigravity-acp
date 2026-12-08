@@ -1,6 +1,7 @@
 import { connectAgyClient } from '../../acp/client/client.ts';
 import { createToolBridge } from '../../mcp/bridge/bridge.ts';
-import { readCatalog } from '../../opencode/models/models.ts';
+import { readCatalog, selectOptionsOf } from '../../opencode/models/models.ts';
+import { MODEL_OPTION_ID } from '../../opencode/models/models.types.ts';
 import { withCodemodeCatalog } from '../../opencode/tools/tools.ts';
 import { CATALOG_LIMIT, TOOLS_RULES } from '../../opencode/tools/tools.types.ts';
 import { createTurnRunner } from '../../opencode/turn-runner/turn-runner.ts';
@@ -424,12 +425,21 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     configOptions: readonly SessionConfigOption[] | null | undefined,
   ) {
     const values = new Map<string, string>();
+    const offeredOptions = new Map<string, ReadonlySet<string>>();
 
-    for (const option of configOptions ?? []) {
-      if (option.type === 'select') {
-        values.set(option.id, option.currentValue);
+    function syncOptions(next: readonly SessionConfigOption[] | null | undefined): void {
+      values.clear();
+      offeredOptions.clear();
+
+      for (const option of next ?? []) {
+        if (option.type === 'select') {
+          values.set(option.id, option.currentValue);
+          offeredOptions.set(option.id, new Set(selectOptionsOf(option).map((entry) => entry.value)));
+        }
       }
     }
+
+    syncOptions(configOptions);
 
     const session: AgySession = {
       id,
@@ -439,8 +449,17 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
             return;
           }
 
-          await client.setConfigOption({ sessionId: id, configId, value });
-          values.set(configId, value);
+          if (configId !== MODEL_OPTION_ID && offeredOptions.size > 0 && !offeredOptions.get(configId)?.has(value)) {
+            return;
+          }
+
+          const updated = await client.setConfigOption({ sessionId: id, configId, value });
+
+          if (updated.configOptions.length > 0) {
+            syncOptions(updated.configOptions);
+          } else {
+            values.set(configId, value);
+          }
         }),
       prompt: (prompt, onUpdate, signal) =>
         busy(sessionID, async () => {
@@ -495,6 +514,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
       let id: string;
       let configOptions: readonly SessionConfigOption[] | null | undefined;
+      let isNewSession = false;
 
       if (savedId) {
         try {
@@ -509,12 +529,14 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
           id = opened.sessionId;
           configOptions = opened.configOptions;
+          isNewSession = true;
         }
       } else {
         const opened = await client.newSession({ cwd, ...created });
 
         id = opened.sessionId;
         configOptions = opened.configOptions;
+        isNewSession = true;
       }
 
       if (isCurrent()) {
@@ -526,7 +548,10 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         }
       }
 
-      announce(configOptions);
+      // Only a fresh session lists the default model's full option catalog; a resumed session carries only its active model's options.
+      if (isNewSession) {
+        announce(configOptions);
+      }
 
       return bind(client, sessionID, id, cwd, configOptions);
     });

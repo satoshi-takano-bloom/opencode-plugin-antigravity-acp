@@ -91,16 +91,19 @@ export function parseCatalog(value: unknown, scope: ModelScope): AgyCatalog | un
 }
 
 /**
- * Keeps the context windows already learned when `agy` sends the catalog again: its config options carry no window,
- * so a fresh catalog would otherwise forget them.
+ * Keeps the context windows and thinking levels already learned when `agy` sends the catalog again: its config
+ * options carry no window, and model-specific option sets may omit `thought_level`, so a fresh catalog would otherwise
+ * forget them.
  *
  * @param next The catalog `agy` just sent.
  * @param previous The catalog known so far, if any.
  *
- * @returns `next`, with each model's window from `previous` when `next` has none.
+ * @returns `next`, with each model's window and thinking levels from `previous` when `next` lacks them.
  */
 export function keepContextWindows(next: AgyCatalog, previous: AgyCatalog | undefined): AgyCatalog {
   const windows = new Map(previous?.models.map((model) => [model.id, model.contextWindow]));
+
+  const thoughtLevels = next.thoughtLevels.length > 0 ? next.thoughtLevels : (previous?.thoughtLevels ?? next.thoughtLevels);
 
   return {
     models: next.models.map((model) => {
@@ -108,7 +111,7 @@ export function keepContextWindows(next: AgyCatalog, previous: AgyCatalog | unde
 
       return contextWindow === undefined ? model : { ...model, contextWindow };
     }),
-    thoughtLevels: next.thoughtLevels,
+    thoughtLevels,
   };
 }
 
@@ -194,15 +197,23 @@ function isAgyModel(value: unknown): value is AgyModel {
   );
 }
 
+/**
+ * Lists the selectable entries of one ACP config option, flattening option groups; returns empty for non-select
+ * options.
+ *
+ * @param option One config option from `session/new`, `session/resume` or `session/set_config_option`.
+ *
+ * @returns The selectable entries in `agy`'s order.
+ */
+export function selectOptionsOf(option: SessionConfigOption): readonly SessionConfigSelectOption[] {
+  return option.type === 'select' ? option.options.flatMap((entry) => ('group' in entry ? entry.options : [entry])) : [];
+}
+
 function selectValues(
   configOptions: readonly SessionConfigOption[] | null | undefined,
   id: string,
 ): readonly SessionConfigSelectOption[] {
   const option = configOptions?.find((candidate) => candidate.id === id);
 
-  if (option?.type !== 'select') {
-    return [];
-  }
-
-  return option.options.flatMap((entry) => ('group' in entry ? entry.options : [entry]));
+  return option ? selectOptionsOf(option) : [];
 }
