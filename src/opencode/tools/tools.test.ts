@@ -464,11 +464,19 @@ describe('withCodemodeCatalog', () => {
 });
 
 describe('isBridgedToolName', () => {
-  const offered = new Set(['skill', 'execute']);
+  const offered = new Set(['skill', 'execute', 'subagent']);
 
-  it('matches exactly mcp_opencode_ and a tool bridged for the session', () => {
+  it('matches mcp_opencode_ with an optional 8-hex server suffix and a tool bridged for the session', () => {
     expect(isBridgedToolName('mcp_opencode_skill', offered)).toBe(true);
+    expect(isBridgedToolName('mcp_opencode_8becbc18_subagent', offered)).toBe(true);
+
     expect(isBridgedToolName('mcp_opencode_db_query', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_cafe123_subagent', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_8becbc180_subagent', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_abcdefgh_subagent', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_8BECBC18_subagent', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_8becbc18_unknown', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_8becbc18_subagent', new Set())).toBe(false);
     expect(isBridgedToolName('mcp_opencode_skill', new Set())).toBe(false);
     expect(isBridgedToolName('skill', offered)).toBe(false);
     expect(isBridgedToolName(undefined, offered)).toBe(false);

@@ -19,6 +19,12 @@ import type {
 const DENIED = 'The user denied this tool call.';
 
 /**
+ * The 8-digit lowercase hex suffix `agy` appends to the `opencode` server name (`opencode_<8hex>`) when multiple
+ * sessions share one `agy acp` process, followed by the separator before the tool name.
+ */
+const BRIDGED_SERVER_SUFFIX = /^[0-9a-f]{8}_/;
+
+/**
  * The OpenCode tools a request offers that `agy` gets through the bridge: function tools, minus the ones `agy` has
  * its own of (`AGY_OWN_TOOLS`) and the ones the `excludeTools` option leaves out.
  *
@@ -192,8 +198,9 @@ export function toRegistryTool(tool: RegisteredTool): RegistryTool {
 }
 
 /**
- * Whether `agy` names a call to the bridge: exactly `mcp_opencode_<tool>` for a tool the session offers. A tool of
- * another server whose name only starts the same way (`mcp_opencode_db_query` from a server `opencode_db`) is not.
+ * Whether `agy` names a call to the bridge: `mcp_opencode_<tool>` or `mcp_opencode_<8hex>_<tool>` (when `agy`
+ * disambiguates the `opencode` server across concurrent sessions in one process) for a tool the session offers. A tool
+ * of another server whose name only starts the same way (`mcp_opencode_db_query` from a server `opencode_db`) is not.
  *
  * @param name The tool name `agy` gave the permission request or tool call; `null` or `undefined` when it gave none.
  * @param offered The names of the tools bridged for the session.
@@ -201,7 +208,13 @@ export function toRegistryTool(tool: RegisteredTool): RegistryTool {
  * @returns `true` for a bridged call.
  */
 export function isBridgedToolName(name: string | null | undefined, offered: ReadonlySet<string>): boolean {
-  return name?.startsWith(BRIDGED_TOOL_PREFIX) === true && offered.has(name.slice(BRIDGED_TOOL_PREFIX.length));
+  if (name?.startsWith(BRIDGED_TOOL_PREFIX) !== true) {
+    return false;
+  }
+
+  const rest = name.slice(BRIDGED_TOOL_PREFIX.length);
+
+  return offered.has(rest) || (BRIDGED_SERVER_SUFFIX.test(rest) && offered.has(rest.replace(BRIDGED_SERVER_SUFFIX, '')));
 }
 
 /**

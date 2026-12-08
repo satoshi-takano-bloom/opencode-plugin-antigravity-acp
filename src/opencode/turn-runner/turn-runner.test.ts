@@ -386,7 +386,10 @@ describe('createTurnRunner', () => {
   });
 
   it("hides agy's calls to the bridge only for tools bridged for the session", async () => {
-    const turns = createTurnRunner({ settle: 5, offered: (sessionID) => new Set(sessionID === 'ses_1' ? ['skill'] : []) });
+    const turns = createTurnRunner({
+      settle: 5,
+      offered: (sessionID) => new Set(sessionID === 'ses_1' ? ['skill', 'subagent'] : []),
+    });
 
     runners.push(turns);
 
@@ -409,11 +412,23 @@ describe('createTurnRunner', () => {
       status: 'completed',
     });
 
-    turn.finish({ stopReason: 'end_turn' });
+    turn.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'm3',
+      title: 'subagent',
+      name: 'mcp_opencode_8becbc18_subagent',
+      status: 'pending',
+    });
+
+    turns.call('ses_1', fakeCall('subagent', { task: 'check' }).call);
 
     const parts = await readAll(stream);
 
-    expect(parts.flatMap((part) => (part.type === 'tool-call' ? [part.toolName] : []))).toEqual(['mcp_opencode_db_query']);
+    expect(parts.flatMap((part) => (part.type === 'tool-call' ? [part.toolName] : []))).toEqual([
+      'mcp_opencode_db_query',
+      'subagent',
+    ]);
+    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' } });
   });
 
   it('ignores the cancellation of a model call that already closed with unread parts', async () => {

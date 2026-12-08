@@ -334,13 +334,15 @@ agent()
     }
 
     if (text.includes('permission')) {
+      const bridgedPermission = /bridged-permission(?:\s+(\S+))?/.exec(text);
+
       const answer = await client.request('session/request_permission', {
         sessionId,
-        toolCall: text.includes('bridged-permission')
+        toolCall: bridgedPermission
           ? {
               toolCallId: 'perm-1',
               title: 'mcp tool',
-              name: text.includes('db_query') ? 'mcp_opencode_db_query' : 'mcp_opencode_skill',
+              name: `mcp_opencode_${bridgedPermission[1] ?? 'skill'}`,
               kind: 'other',
               rawInput: {},
             }

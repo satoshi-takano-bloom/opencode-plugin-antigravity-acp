@@ -523,13 +523,17 @@ describe('setup', () => {
       const turn = await model?.doStream({
         prompt: [{ role: 'user', content: [{ type: 'text', text }] }],
         headers: { [SESSION_HEADER]: 'ses_bridge' },
-        tools: [SKILL_TOOL],
+        tools: [
+          SKILL_TOOL,
+          { type: 'function', name: 'subagent', description: 'Spawn a subagent', inputSchema: { type: 'object' } },
+        ],
       });
 
       return textOf(turn ? await collect(turn.stream) : []);
     };
 
     expect(await ask('bridged-permission')).toContain('permission: yes.');
+    expect(await ask('bridged-permission 8becbc18_subagent')).toContain('permission: yes.');
     // `mcp_opencode_db_query` comes from another server (say `opencode_db`): OpenCode's rules decide.
     expect(await ask('bridged-permission db_query')).toContain('permission: no.');
 

@@ -29,10 +29,11 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
    call for a tool the session's latest request does not offer is refused with an MCP error result. `agy` reads the
    list once, at server start (`listChanged` is `false`), so a session opened by a request with nothing to bridge
    never gets the bridge in that `agy` process.
-2. `agy`'s permission request for exactly `mcp_opencode_<tool>`, `<tool>` bridged for that session, is allowed at
-   once, and its `tool_call` updates are not streamed: OpenCode applies its own rules and shows the call when it runs
-   the tool. Any other name (`mcp_opencode_db_query` from a server `opencode_db`) goes through OpenCode's rules and is
-   streamed.
+2. `agy`'s permission request for `mcp_opencode_<tool>` (or `mcp_opencode_<8hex>_<tool>`, when multiple sessions
+   share one `agy acp` process and `agy` suffixes the `opencode` server name with an 8-digit lowercase hex hash),
+   with `<tool>` bridged for that session, is allowed at once, and its `tool_call` updates are not streamed: OpenCode
+   applies its own rules and shows the call when it runs the tool. Any other name (`mcp_opencode_db_query` from a
+   server `opencode_db`) goes through OpenCode's rules and is streamed.
 3. A `tools/call` **parks** the turn: the model call gets a plain `tool-call` and, after a 300 ms settle window
    (`PARK_SETTLE`, for calls made together) and once `agy`'s own tool calls of the step have their results,
    `finish` with `tool-calls`. The ACP prompt stays open.
