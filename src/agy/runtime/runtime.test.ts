@@ -212,9 +212,15 @@ function answering(asked: string[], name: string, optionId: string): RequestPerm
   };
 }
 
+/**
+ * The turn's updates are not what these tests look at.
+ */
+function ignoreUpdates(): void {}
+
 describe('createAgyRuntime permission handler', () => {
   it('asks the handler of the latest call for a session that is already open', async () => {
     const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
     const asked: string[] = [];
 
     // OpenCode reloads its config and sets the plugin up again: the session stays open in the shared runtime, and the
@@ -224,13 +230,14 @@ describe('createAgyRuntime permission handler', () => {
 
     expect(session.id).toBe(opened.id);
 
-    await session.prompt([{ type: 'text', text: 'permission' }], () => {});
+    await session.prompt([{ type: 'text', text: 'permission' }], ignoreUpdates);
 
     expect(asked).toEqual(['after the reload']);
   });
 
   it('asks the handler of the latest call for a session that is still opening', async () => {
     const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
     const asked: string[] = [];
 
     const [, session] = await Promise.all([
@@ -238,9 +245,25 @@ describe('createAgyRuntime permission handler', () => {
       agy.session('ses_opening', DIRECTORY, answering(asked, 'second', 'yes')),
     ]);
 
-    await session.prompt([{ type: 'text', text: 'permission' }], () => {});
+    await session.prompt([{ type: 'text', text: 'permission' }], ignoreUpdates);
 
     expect(asked).toEqual(['second']);
+  });
+
+  it('asks the handler of the call that reopens a session while it is closing', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    const asked: string[] = [];
+
+    await agy.session('ses_reopened', DIRECTORY, answering(asked, 'closed', 'no'));
+
+    const forgotten = agy.forget('ses_reopened');
+    const session = await agy.session('ses_reopened', DIRECTORY, answering(asked, 'reopened', 'yes'));
+
+    await forgotten;
+    await session.prompt([{ type: 'text', text: 'permission' }], ignoreUpdates);
+
+    expect(asked).toEqual(['reopened']);
   });
 });
 
